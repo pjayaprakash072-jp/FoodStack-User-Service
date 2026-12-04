@@ -2,8 +2,7 @@ const mongoose = require('mongoose')
 const userSchema = new mongoose.Schema(
     {
         authId:{
-            type:mongoose.Schema.Types.ObjectId,
-            ref:"UserAuth",
+            type:String,
             required:true,
             unique:true
         },
@@ -50,7 +49,6 @@ const userSchema = new mongoose.Schema(
             {
                 item:{
                     type:mongoose.Schema.Types.ObjectId,
-                    ref:"MenuItem"
                 },
                 quantity:{
                     type:Number,
