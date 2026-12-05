@@ -22,7 +22,7 @@ const outboxSchema = new mongoose.Schema(
     status:{
       type:String,
       enum:["PENDING","PROCESSING","PUBLISHED"],
-      defaule:"PENDING"
+      default:"PENDING"
     },
     attempts:{
       type:Number,
@@ -30,11 +30,11 @@ const outboxSchema = new mongoose.Schema(
     },
     nextAttempt:{
       type:Date,
-      defaule:Date.now
+      default:Date.now
     },
     lockedUntil:{
       type:Date,
-      defaule:null 
+      default:null 
     },
     latestError:{
       type:String,

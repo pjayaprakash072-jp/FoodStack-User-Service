@@ -10,7 +10,7 @@ const app = require('./app')
 const connectDB = require("./src/config/db");
 const {connectRedis} = require('./src/config/redis')
 const {createTopics} = require('./src/utils/kafka/createTopics')
-
+const {processOutbox} = require('./src/workers/outboxWorker')
 
 const PORT = process.env.PORT || 5000;  
 const startServer = async ()=>{
@@ -18,9 +18,11 @@ const startServer = async ()=>{
         await connectDB();
         await connectRedis();
         // await connectPublisher();
+
         await connnectProducer();
         await createTopics();
         await connectConsumer(Object.values(CONSUMER_TOPICS));
+        processOutbox();
         app.listen(PORT, () => {
                 console.log(`Server is running on port ${PORT}`);
             }   
