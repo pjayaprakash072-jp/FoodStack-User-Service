@@ -11,6 +11,10 @@ const itemSchema = new mongoose.Schema(
             required:true,
             trim:true
         },
+        image:{
+            type:String,
+            default:null
+        },
         price:{
             type:Number,
             required:true,

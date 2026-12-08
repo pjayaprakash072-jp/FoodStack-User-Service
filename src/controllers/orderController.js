@@ -60,6 +60,7 @@ const createOrder = async(req,res)=>{
                 {
                     item:item._id,
                     name:item.name,
+                    image:item.image?.url ?  item.image.url :null,
                     price:item.price,
                     quantity:Math.max(1,Number(x.quantity) ||1)
                 }
