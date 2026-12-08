@@ -118,6 +118,7 @@ const verifyPayment = async(req,res)=>{
                 {
                     item:item._id,
                     name:item.name,
+                    image:item.image?.url ?  item.image.url :null,
                     price:item.price,
                     quantity
                 }
