@@ -14,16 +14,15 @@ const connnectProducer = async()=>{
 
 const publishMessage = async(topic, msg)=>{
   try {
-    const {eventId,eventType, ...data} = msg;
     await producer.send(
       {
         topic,
         messages:[
           {
-            key:eventId?eventId:undefined,
-            value:JSON.stringify(data),
+            key:msg.eventId,
+            value:JSON.stringify(msg),
             headers:{
-              eventType,
+              eventType:msg.eventType,
               version:"1"
             }
           }
