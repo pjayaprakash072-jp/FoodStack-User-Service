@@ -17,7 +17,7 @@ const startServer = async ()=>{
     try {
         await connectDB();
         await connectRedis();
-        // await connectPublisher();
+        await connectPublisher();
 
         await connnectProducer();
         await createTopics();
