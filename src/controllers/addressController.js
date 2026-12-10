@@ -1,4 +1,9 @@
-const Address = require("../models/Address")
+const Address = require("../models/Address");
+const{
+    getCache,
+    setCache,
+    deleteCache
+} = require("../utils/cache")
 const createAddress = async (req,res)=>{
     try {
         if(req.role != "user"){
@@ -48,7 +53,9 @@ const createAddress = async (req,res)=>{
                 }
             )
         }
+        
         await address.save();
+        await deleteCache(`addresses:id:${req.userId}`)
         res.status(201).json(
             {
                 message:"Address Saved successfully!",
@@ -67,7 +74,21 @@ const createAddress = async (req,res)=>{
 }
 
 const getAddresses = async (req,res)=>{
+
     try {
+        const cacheKey = `addresses:id:${req.userId}`;
+        const cachedAddresses = await getCache(cacheKey);
+        if(cachedAddresses){
+            console.log("Redis cache HIT - GET Address for user");
+            return res.status(200).json(
+                {
+                    message:"Addresses retrieved successfully!",
+                    addresses:cachedAddresses
+                }
+            )
+            
+        }
+        console.log("Redis cache MISS - GET Address for user");
         const addresses = await Address.find(
             {
                 user:req.userId
@@ -78,6 +99,7 @@ const getAddresses = async (req,res)=>{
                 createdAt:-1
             }
         )
+        await setCache(cacheKey, addresses,300);
         res.status(200).json(
             {
                 message:"Addresses retrieved successfully!",
