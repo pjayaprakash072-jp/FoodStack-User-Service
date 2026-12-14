@@ -3,7 +3,6 @@ const itemSchema = new mongoose.Schema(
     {
         item:{
             type: mongoose.Schema.Types.ObjectId,
-            ref:"MenuItem",
             required:true
         },
         name:{
@@ -37,12 +36,9 @@ const orderSchema = new mongoose.Schema(
         outlet:{
             type:mongoose.Schema.Types.ObjectId,
             required:true,
-            ref:"Outlet"
         },
         vendor:{
             type:mongoose.Schema.Types.ObjectId,
-            required:true,
-            ref:"Vendor"
         },
         items:[itemSchema],
         deliveryAddress:{
