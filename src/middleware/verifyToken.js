@@ -52,6 +52,13 @@ const verifyToken = async (req, res, next) => {
         if(decoded.role === "user"){
             const authId = decoded.id;
             const user = await User.findOne({authId});
+            if(!user){
+                return res.statu(400).json(
+                    {
+                        message: "User profile not found"
+                    }
+                )
+            }
             req.userId = user._id;
             req.user = user;
         }
