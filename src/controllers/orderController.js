@@ -130,8 +130,8 @@ const createOrder = async(req,res)=>{
         const reservationItems= items.map(
             (item)=>(
                 {
-                    _id:item,
-                    quantity
+                    _id:item.item,
+                    quantity:item.quantity
                 }
             )
         )
