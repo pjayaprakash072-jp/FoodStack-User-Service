@@ -5,22 +5,28 @@ const Order = require('../models/Order')
 const User = require('../models/User')
 const {
     getOutletById,
-    getMenuItemById
+    getMenuItemById,
+    reserveInventory,
+    releaseInventory
 } = require('../service/outletService');
 const {publishEvent} = require('../events/eventpublisher')
 const createOrder = async(req,res)=>{
 
     try {
+
         const cartItems= Array.isArray(req.body.items)
         ? req.body.items 
         : [];
+
         if(!cartItems.length) return res.status(400).json(
             {
                 message:"Cart is empty!"
             }
         )
+
         const outletId = req.body.outlet
         const outlet = await getOutletById(outletId);
+
         if(!outlet){
             return res.status(400).json(
                 {
@@ -28,15 +34,18 @@ const createOrder = async(req,res)=>{
                 }
             )
         }
+
         //check that each item belongs to this outlet.
         const outletMenuImteIds = new Set(
             (outlet.menuItems || []).map(
                 (item)=> String(typeof  item === "object" && item !== null ? item._id : item)
             )
         );
+
         const requestedIds = cartItems.map(
             (item)=> String(item._id || "")
         )
+
         if(requestedIds.some(
             (id)=>!id || !outletMenuImteIds.has(id)
         )){
@@ -46,6 +55,7 @@ const createOrder = async(req,res)=>{
                 }
             )
         }
+
         const items = [];
         for(const x of cartItems){
             const id = x._id;
@@ -117,9 +127,51 @@ const createOrder = async(req,res)=>{
                 }
             )
         }
+        const reservationItems= items.map(
+            (item)=>(
+                {
+                    _id:item,
+                    quantity
+                }
+            )
+        )
+        try {
+            await reserveInventory(
+                String(order._id),
+                String(outletId),
+                reservationItems
+            )
+        } catch (error) {
+            if(error.response?.status === 409){
+                return res.status(409).json(
+                    {
+                        message:"some items out of stock",
+                        code:"INSUFFICIENT_STOCK"
+                    }
+                )
+            }
+            console.error("Inventory reservation Failed:",error);
+            return res.status(503).json(
+                {
+                    message: "Unable to reserve inventory. Please try again."
+                }
+            )
+        }
+        try {
+            await order.save();
+        } catch (error) {
+            try {
+                await releaseInventory(String(order._id));
+            } catch (releaseError) {
+                console.error(
+                    'Inventory compensation failed',
+                    releaseError
+                )
+            }
+            throw error;
+        }
         user.orders.push(order._id);
         await user.save();
-        await order.save();
         const type = "new.order";
         const data = {
             orderId:order._id,

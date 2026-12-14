@@ -31,7 +31,31 @@ const getMenuItemById = async(id) => {
         throw error;
     }
 }
+
+const reserveInventory =async (orderId, outletId,items)=>{
+    const response = await outlerService.post(
+        '/inventory/reserve',
+        {
+            orderId,
+            outletId,
+            items
+        }
+    )
+
+    return response.data;
+}
+
+const releaseInventory = async(orderId)=>{
+    const response = await outlerService.post(
+        '/inventory/release',
+        {
+            orderId
+        }
+    )
+}
 module.exports = {
     getOutletById,
-    getMenuItemById
+    getMenuItemById,
+    reserveInventory,
+    releaseInventory
 };
