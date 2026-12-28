@@ -11,14 +11,14 @@ const connectDB = require("./src/config/db");
 const {connectRedis} = require('./src/config/redis')
 const {createTopics} = require('./src/utils/kafka/createTopics')
 const processOutbox = require('./src/workers/outboxWorker')
-
+const {startInventoryExpirationWorker} = require('./src/workers/inventoryExpirationWorker')
 const PORT = process.env.PORT || 5000;  
 const startServer = async ()=>{
     try {
         await connectDB();
         await connectRedis();
         await connectPublisher();
-
+        startInventoryExpirationWorker();
         await connnectProducer();
         await createTopics();
         await connectConsumer(Object.values(CONSUMER_TOPICS));

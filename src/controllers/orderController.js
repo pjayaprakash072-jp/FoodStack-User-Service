@@ -1,133 +1,57 @@
 
 
-const Address = require('../models/Address')
 const Order = require('../models/Order')
 const User = require('../models/User')
 const {
-    getOutletById,
-    getMenuItemById,
     reserveInventory,
     releaseInventory
 } = require('../service/outletService');
 const {publishEvent} = require('../events/eventpublisher')
+const {
+    prepareOrder
+} = require('../service/prepareOrder')
+
+
 const createOrder = async(req,res)=>{
-
+    let order;
+    let inventoryReserved = false;
     try {
+        const {
+            outlet:outletId,
+            items:cartItems,
+            addressId,
+            paymentMethod
+        } = req.body;
 
-        const cartItems= Array.isArray(req.body.items)
-        ? req.body.items 
-        : [];
-
-        if(!cartItems.length) return res.status(400).json(
+        //1. prepare order
+        const prepared = await prepareOrder(
             {
-                message:"Cart is empty!"
+                userId:req.userId,
+                outletId,
+                cartItems,
+                addressId
             }
         )
 
-        const outletId = req.body.outlet
-        const outlet = await getOutletById(outletId);
-
-        if(!outlet){
-            return res.status(400).json(
-                {
-                    message:"Outlet not foudn to palce order!"
-                }
-            )
-        }
-
-        //check that each item belongs to this outlet.
-        const outletMenuImteIds = new Set(
-            (outlet.menuItems || []).map(
-                (item)=> String(typeof  item === "object" && item !== null ? item._id : item)
-            )
-        );
-
-        const requestedIds = cartItems.map(
-            (item)=> String(item._id || "")
-        )
-
-        if(requestedIds.some(
-            (id)=>!id || !outletMenuImteIds.has(id)
-        )){
-            return res.status(400).json(
-                {
-                    message:"One or more items do not belong to this outlet."
-                }
-            )
-        }
-
-        const items = [];
-        for(const x of cartItems){
-            const id = x._id;
-            
-            const item = await getMenuItemById(id);
-            if(!item) return res.status(400).json(
-                {
-                    message:"One of the cart item no longer Exists"
-                }
-            )
-            items.push(
-                {
-                    item:item._id,
-                    name:item.name,
-                    image:item.image?.url ?  item.image.url :null,
-                    price:item.price,
-                    quantity:Math.max(1,Number(x.quantity) ||1)
-                }
-            )
-        }
-        const subTotal = items.reduce(
-            (sum,x)=>{
-                return sum += x.price* x.quantity
-            },0
-        )
-        const deliveryFee = 40;
-        let deliveryAddress = "";
-        if(req.body.addressId){
-            const address = await Address.findOne(
-                {
-                    _id:req.body.addressId,
-                    user:req.userId
-                }
-            )
-            if(address){
-                deliveryAddress = [
-                    address.label,
-                    address.fullName,
-                    address.phone,
-                    address.addressLine1,
-                    address.addressLine2,
-                    address.city,
-                    address.state,
-                    address.pincode
-                ].filter(Boolean).join(", ");
-            }
-        }
-
-        const order = new Order(
+        order = new Order(
             {
                 user:req.userId,
                 outlet:outletId,
-                vendor:outlet.vendor?._id,
-                items,
-                deliveryAddress,
-                subTotal,
-                deliveryFee,
-                totalAmount:subTotal+deliveryFee,
-                paymentMethod:req.body.paymentMethod,
+                vendor:prepared.outlet.vendor?._id,
+                items:prepared.items ,
+                deliveryAddress: prepared.deliveryAddress,
+                subTotal:prepared.subTotal,
+                deliveryFee: prepared.deliveryFee,
+                totalAmount:prepared.totalAmount,
+                paymentMethod,
                 paymentStatus:"pending",
-                orderStatus:"placed"
+                orderStatus:"placed",
+                
             }
         )
-        const user = await User.findById(req.userId);
-        if(!user){
-            return res.status(400).json(
-                {
-                    message:"User not found to add Order id while creating order."
-                }
-            )
-        }
-        const reservationItems= items.map(
+
+        // 3. Reserve inventory
+        const reservationItems= prepared.items.map(
             (item)=>(
                 {
                     _id:item.item,
@@ -135,41 +59,19 @@ const createOrder = async(req,res)=>{
                 }
             )
         )
-        try {
-            await reserveInventory(
-                String(order._id),
-                String(outletId),
-                reservationItems
-            )
-        } catch (error) {
-            if(error.response?.status === 409){
-                return res.status(409).json(
-                    {
-                        message:"some items out of stock",
-                        code:"INSUFFICIENT_STOCK"
-                    }
-                )
-            }
-            console.error("Inventory reservation Failed:",error);
-            return res.status(503).json(
-                {
-                    message: "Unable to reserve inventory. Please try again."
-                }
-            )
+        await reserveInventory(
+            String(order._id),
+            String(outletId),
+            reservationItems
+        )
+        inventoryReserved = true;
+
+        // 4. Persist order and update user
+        const user = await User.findById(req.userId);
+        if(!user){
+            throw new Error("USER_NOT_FOUND");
         }
-        try {
-            await order.save();
-        } catch (error) {
-            try {
-                await releaseInventory(String(order._id));
-            } catch (releaseError) {
-                console.error(
-                    'Inventory compensation failed',
-                    releaseError
-                )
-            }
-            throw error;
-        }
+        await order.save();
         user.orders.push(order._id);
         await user.save();
         const type = "new.order";
@@ -180,21 +82,9 @@ const createOrder = async(req,res)=>{
             orderStatus:order.orderStatus,
             createdAt:order.createdAt
         }
+        // 5. PUblish event after successfull persistence
         await publishEvent(type,data);
-        // const io = req.app.get("io");
-        // if(io){
-        //     const roomName = `outlet:${outletId}`;
-        //     io.to(roomName).emit("new-order",
-        //         {
-        //             orderId:order._id,
-        //             outletId:outletId,
-        //             totalAmount:order.totalAmount,
-        //             orderStatus:order.orderStatus,
-        //             createdAt:order.createdAt
-        //         }
-        //     )
-        //     console.log(`New Order is emitted to ${roomName}`)
-        // }
+
         res.status(201).json(
             {
                 message:"Order placed successfully!",
@@ -202,10 +92,21 @@ const createOrder = async(req,res)=>{
             }
         )
     } catch (error) {
-        console.log("Error",error);
+        console.log("Order Creation failed: ",error);
+        // 6. compensate inventory if reservation succeeded.
+        if(inventoryReserved && order){
+            try {
+                await releaseInventory(String(order._id));
+            } catch (releaseError) {
+                console.error(
+                    "Inventory compensation failed.",
+                    releaseError
+                )
+            }
+        }
         res.status(500).json(
             {
-                message:"Internal server Error, Failed to creating Order",
+                message:"Internal server Error, Failed to create Order",
                 error:error.message
             }
         )

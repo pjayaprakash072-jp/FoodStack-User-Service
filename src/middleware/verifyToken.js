@@ -55,7 +55,7 @@ const verifyToken = async (req, res, next) => {
             if(!user){
                 return res.statu(400).json(
                     {
-                        message: "User profile not found"
+                        message: "User not found!"
                     }
                 )
             }

@@ -97,7 +97,17 @@ const orderSchema = new mongoose.Schema(
                 "cancelled"
             ],
             default:"placed"
-        }
+        },
+        reservationStatus:{
+            type:String,
+            enum:['reserved','releasing','released','committed'],
+            default:'reserved'
+        },
+        reservationExpiresAt:{
+            type:Date,
+            default:null
+        },
+        
     },
     {
         timestamps:true

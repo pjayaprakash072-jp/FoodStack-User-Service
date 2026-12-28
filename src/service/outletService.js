@@ -12,20 +12,25 @@ const getOutletById = async(id)=>{
         )
         return response.data.outlet
     } catch (error) {
-        if(error.response?.status === 400 || error.response?.status === 404){
+        if(error.response?.status === 400 || error.response?.status === 404 ){
             return null;
         }
         throw error;
     }
 }
-const getMenuItemById = async(id) => { 
+const getMenuItemById = async(id, validateAvailability = false) => { 
     try {
         const response = await outlerService.get(
-            `/menu-item/get/${id}`
+            `/menu-item/get/${id}`,
+            {
+                params:{
+                    validateAvailability
+                }
+            }
         )
         return response.data.menuItem;
     } catch (error) {
-        if(error.response?.status === 404){
+        if(error.response?.status === 404 || error.response?.status === 409){
             return null;
         }
         throw error;

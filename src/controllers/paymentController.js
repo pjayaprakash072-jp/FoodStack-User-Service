@@ -1,51 +1,118 @@
 
-const Address = require('../models/Address')
 const Order = require('../models/Order')
 const User = require('../models/User')
 const createRazorpayOrder = require('../utils/razorpay/createRazorpayOrder')
 const verifyRazorpayPayment = require('../utils/razorpay/verifyRazorpayPayment')
 const {
-    getOutletById,
-    getMenuItemById
+    reserveInventory,
+    releaseInventory
 } = require('../service/outletService');
 const {publishEvent} = require('../events/eventpublisher')
+const {
+    prepareOrder 
+} = require('../service/prepareOrder')
 const createPayment = async(req,res)=>{
+
+
+    let order;
+    let inventoryReserved = false;
     try {
-        const cartItems = Array.isArray(req.body.items)? req.body.items:[];
-        if(!cartItems.length){
-            return res.status(400).json(
-                {
-                    message:"Cart is Empty!"
-                }
-            )
-        }
-        let subTotal = 0;
-        for(const x of cartItems){
-            const item = await getMenuItemById(x._id);
-            if(!item){
-                return res.status(400).json(
-                    {
-                        message:"One of the cart item no longer exists."
-                    }
+        const {
+            outlet:outletId,
+            items:cartItems,
+            addressId
+        } = req.body;
+        // 1. prepare order
+        const prepared = await prepareOrder(
+            {
+                userId:req.userId,
+                outletId,
+                cartItems,
+                addressId
+            }
+        )
+
+        order = new Order(
+            {
+                user:req.userId,
+                outlet:outletId,
+                vendor:prepared.outlet.vendor?._id,
+                items:prepared.items ,
+                deliveryAddress: prepared.deliveryAddress,
+                subTotal:prepared.subTotal,
+                deliveryFee: prepared.deliveryFee,
+                totalAmount:prepared.totalAmount,
+                paymentMethod:"UPI",
+                paymentStatus:"pending",
+                orderStatus:"placed",
+                reservationStatus:'reserved',
+                reservationExpiresAt: new Date(
+                    Date.now() + 15*60*1000
                 )
             }
-            const quantity = Math.max(1,Number(x.quantity)||1);
-            subTotal += quantity * item.price;
-        }
-        const deliveryFee = subTotal>0?40:0;
-        const totalAmount = subTotal+deliveryFee;
-        const razorpayOrder = await createRazorpayOrder(totalAmount);
-        // console.log(razorpayOrder)
+        );
+        // Save order first
+        await order.save();
+
+        //4. Reserve inventory
+        const reservationItems = prepared.items.map( item => (
+            {
+                _id:item.item,
+                quantity:item.quantity
+            }
+        ))
+        await reserveInventory(
+            String(order._id),
+            String(outletId),
+            reservationItems
+        )
+        inventoryReserved = true;
+
+        // Create Razorpay order.
+        const razorpayOrder = await createRazorpayOrder( prepared.totalAmount);
+
+        order.razorpayOrderId = razorpayOrder.id;
+        await order.save();
+        await User.updateOne(
+            {
+                _id:req.userId
+            },
+            {
+                $addToSet: {
+                    orders:order._id
+                }
+            }
+        )
         res.status(201).json(
             {
                 message:"Razorpay Order Created",
+                orderId: order._id,
                 razorpayOrder,
-                amount:totalAmount
+                amount:totalAmount,
+                currency: razorpayOrder.currency,
+                expiresAt: order.reservationExpiresAt
             }
         )
 
     } catch (error) {
-        console.log("Error",error);
+        console.log("Create pyment Error: ",error);
+        if(order){
+            if(inventoryReserved){
+                try {
+                    await releaseInventory(String(order._id));
+                    order.reservationStatus = 'released';
+                } catch (releaseError) {
+                    console.error(
+                        'Inventory release failed:',
+                        releaseError
+                    )
+                    order.reservationStatus = 'releasing'
+                }
+            }
+            order.paymentStatus = "failed";
+            order.orderStatus = "cancelled";
+            await order.save().catch(console.error);
+        }
         res.status(500).json(
             {
                 message:"Internal server error, Failed to create RazorpayOrder",
@@ -57,13 +124,11 @@ const createPayment = async(req,res)=>{
 const verifyPayment = async(req,res)=>{
     try {
         const {
-            outlet:outletId,
-            items:cartItems,
-            addressId,
             razorpay_order_id,
             razorpay_payment_id,
             razorpay_signature
         } = req.body;
+        // 1. Validate payment details
         if(!razorpay_order_id || !razorpay_payment_id || !razorpay_signature){
             return res.status(400).json(
                 {
@@ -71,27 +136,21 @@ const verifyPayment = async(req,res)=>{
                 }
             )
         }
-        if(!outletId){
+        // 2. find existing order.
+        const order = await Order.findOne(
+            {
+                razorpayOrderId: razorpay_order_id,
+                user:req.userId
+            }
+        )
+        if(!order){
             return res.status(400).json(
                 {
-                    message:"outletId is need to place order"
+                    message: 'Order not found!'
                 }
             )
         }
-        if(!addressId){
-            return res.staus(400).json(
-                {
-                    message:"addressId is required to place Order"
-                }
-            )
-        }
-        if(!Array.isArray(cartItems) || !cartItems.length){
-            return res.status(400).json(
-                {
-                    message:"cart is empty,please provide Array of items"
-                }
-            )
-        }
+        // 3. Verify signature.
         const isPaymentValid = verifyRazorpayPayment({razorpay_order_id,razorpay_payment_id,razorpay_signature});
         if(!isPaymentValid){
             return res.status(400).json(
@@ -100,106 +159,65 @@ const verifyPayment = async(req,res)=>{
                 }
             )
         }
-        const items = [];
-        let subTotal = 0;
-        for(const x of cartItems){
-            const id= x._id;
-            const item = await getMenuItemById(id);
-            if(!item){
-                return res.status(400).json(
-                    {
-                        message:"one of the menuItme is No longer Exists.."
-                    }
-                )
-            }
-            const quantity = Math.max(1,Number(x.quantity)|| 1);
-            subTotal += item.price*quantity;
-            items.push(
+        // 4. Check whether already paid
+        if(order.paymentStatus === 'paid'){
+            return res.status(200).json(
                 {
-                    item:item._id,
-                    name:item.name,
-                    image:item.image?.url ?  item.image.url :null,
-                    price:item.price,
-                    quantity
+                    message:"Payment already varified",
+                    order
                 }
             )
         }
-        const deliveryFee = subTotal>0?40:0;
-        const totalAmount = subTotal+deliveryFee;
-        let deliveryAddress= "";
-        const address = await Address.findById(addressId);
-        deliveryAddress = [
-            address.label,
-            address.fullName,
-            address.phone,
-            address.addressLine1,
-            address.addressLine2,
-            address.city,
-            address.state,
-            address.pincode
-        ].filter(Boolean).join(", ");
-        const outlet = await getOutletById(outletId);
-
-        const order = new Order(
+        // 5. Atomically clain payment confirmation.
+        const updateOrder = await Order.findOneAndUpdate(
             {
-                user:req.userId,
-                outlet:outletId,
-                vendor:outlet.vendor?._id,
-                items,
-                deliveryAddress,
-                subTotal,
-                deliveryFee,
-                totalAmount,
-                razorpayOrderId:razorpay_order_id,
-                razorpayPaymentId:razorpay_payment_id,
-                paymentMethod:"UPI",
-                paymentStatus:"paid",
-                orderStatus:"placed"
+                _id:order._id,
+                paymentStatus:'pending',
+                reservationStatus:"reserved",
+                reservationExpiresAt:{
+                    $gt:new Date()
+                }
+            },
+            {
+                $set:{
+                    paymentStatus:'paid',
+                    razorpayPaymentId: razorpay_payment_id
+                }
+            },
+            {
+                new:true
             }
         )
-        const user = await User.findById(req.userId);
-        if(!user){
+        if(!updateOrder){
+            const latestOrder = await Order.findById(order._id);
             return res.status(400).json(
                 {
-                    message:"user not found to add order id while place order through the payment."
+                    message:"Payment window expired or reservation is no longer active.",
+                    paymentStatus: latestOrder?.paymentStatus,
+                    reservationStatus: latestOrder?.reservationStatus
                 }
             )
         }
-        user.orders.push(order._id);
-        await user.save();
-        await order.save();
         const type = "new.order";
         const data = {
-            orderId:order._id,
-            outletId:outletId,
-            totalAmount:order.totalAmount,
-            orderStatus:order.orderStatus,
-            createdAt:order.createdAt
+            orderId: updateOrder._id,
+            outletId: updateOrder.outletId,
+            totalAmount: updateOrder.totalAmount,
+            orderStatus: updateOrder.orderStatus,
+            createdAt: updateOrder.createdAt
         }
         await publishEvent(type,data);
-        // const io = req.app.get("io");
-        // if(io){
-        //     const roomName = `outlet:${outletId}`;
-        //     io.to(roomName).emit("new-order",{
-        //         orderId:order._id,
-        //         outletId:outletId,
-        //         totalAmount:order.totalAmount,
-        //         orderStatus:order.orderStatus,
-        //         createdAt:order.createdAt
-        //     })
-        //     console.log(`New Order is emitted to ${roomName}`)
-        // }
         res.status(200).json(
             {
                 message:"Order placed successfully!",
-                order,
+                order: updateOrder,
                 razorpayOrderId:razorpay_order_id,
                 razorpayPaymentId:razorpay_payment_id,
                 paymentStatus:"paid"
             }
         )
     } catch (error) {
-        console.log("Error while veifying payment",error);
+        console.log("Payment Verificatoin Error: ",error);
         res.status(500).json(
             {
                 message:"Internal server error, Failed to verify payment",
