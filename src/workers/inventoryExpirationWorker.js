@@ -25,7 +25,7 @@ const processExpiredOrders = async () => {
                 }
             },
             {
-                new: true,
+                returnDocument:true,
                 sort: {
                     reservationExpiresAt: 1
                 }

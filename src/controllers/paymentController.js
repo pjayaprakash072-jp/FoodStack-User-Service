@@ -47,7 +47,7 @@ const createPayment = async(req,res)=>{
                 orderStatus:"placed",
                 reservationStatus:'reserved',
                 reservationExpiresAt: new Date(
-                    Date.now() + 15*60*1000
+                    Date.now() + 5*60*1000
                 )
             }
         );
@@ -88,7 +88,7 @@ const createPayment = async(req,res)=>{
                 message:"Razorpay Order Created",
                 orderId: order._id,
                 razorpayOrder,
-                amount:totalAmount,
+                amount: prepared.totalAmount,
                 currency: razorpayOrder.currency,
                 expiresAt: order.reservationExpiresAt
             }
@@ -185,7 +185,7 @@ const verifyPayment = async(req,res)=>{
                 }
             },
             {
-                new:true
+                returnDocument:true
             }
         )
         if(!updateOrder){
