@@ -42,6 +42,13 @@ const createAddress = async (req,res)=>{
                 user:req.userId
             }
         )
+        if(!latitude || !longitude){
+            return res.status(400).json(
+                {
+                    message:"GeoLocatio Needed!"
+                }
+            )
+        }
         if(isDefault === true){
             await Address.updateMany(
                 {
